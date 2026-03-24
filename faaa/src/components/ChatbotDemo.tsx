@@ -1,51 +1,121 @@
 import { useScrollAnimation } from '../hooks/useScrollAnimation';
 import { MessageCircle, Bot, User, Send } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
-const sampleConversation = [
-  { role: 'user', text: 'എന്റെ വിളയ്ക്ക് രോഗമുണ്ടോ?', translation: 'Does my crop have disease?' },
-  {
-    role: 'bot',
-    text: 'നിങ്ങളുടെ വിളയുടെ ഇലകളിൽ മഞ്ഞനിറം കാണുന്നുണ്ടോ? ദയവായി കൂടുതൽ വിവരങ്ങൾ നൽകുക.',
-    translation: 'Are you seeing yellowing on the leaves of your crop? Please provide more details.'
-  },
-  { role: 'user', text: 'അതെ, ഇലകൾ മഞ്ഞയാണ്', translation: 'Yes, the leaves are yellow' },
-  {
-    role: 'bot',
-    text: 'നൈട്രജൻ കുറവായിരിക്കാം. യൂറിയ 50 കിലോ/ഹെക്ടർ എന്ന അളവിൽ പ്രയോഗിക്കുക. 7 ദിവസത്തിനുള്ളിൽ പുരോഗതി കാണും.',
-    translation: 'This may be nitrogen deficiency. Apply urea at 50 kg/hectare. You should see improvement within 7 days.'
-  },
-];
+interface Message {
+  role: 'user' | 'bot';
+  text: string;
+  intent?: string;
+}
+
+interface ConversationHistoryItem {
+  role: string;
+  content: string;
+}
 
 export const ChatbotDemo = () => {
   const { ref, isVisible } = useScrollAnimation(0.1);
-  const [messages, setMessages] = useState<typeof sampleConversation>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [conversationHistory, setConversationHistory] = useState<ConversationHistoryItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   useEffect(() => {
-    if (!isVisible || currentIndex >= sampleConversation.length) return;
+    scrollToBottom();
+  }, [messages, isTyping]);
 
-    const timer = setTimeout(() => {
-      if (sampleConversation[currentIndex].role === 'bot') {
-        setIsTyping(true);
-        setTimeout(() => {
-          setMessages((prev) => [...prev, sampleConversation[currentIndex]]);
-          setIsTyping(false);
-          setCurrentIndex((prev) => prev + 1);
-        }, 1500);
-      } else {
-        setMessages((prev) => [...prev, sampleConversation[currentIndex]]);
-        setCurrentIndex((prev) => prev + 1);
+  useEffect(() => {
+    if (error) {
+      const timer = setTimeout(() => setError(null), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [error]);
+
+  const sendMessage = async () => {
+    const userMessage = inputValue.trim();
+    if (!userMessage) return;
+
+    setInputValue('');
+
+    const newUserMessage: Message = { role: 'user', text: userMessage };
+    setMessages((prev) => [...prev, newUserMessage]);
+
+    const updatedHistory: ConversationHistoryItem[] = [
+      ...conversationHistory,
+      { role: 'user', content: userMessage }
+    ];
+
+    setIsTyping(true);
+
+    try {
+      const farmerId = localStorage.getItem('farmer_id') || null;
+
+      const response = await fetch('http://localhost:8000/api/chatbot/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          farmer_id: farmerId,
+          message: userMessage,
+          language: 'malayalam',
+          conversation_history: conversationHistory,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to get response from server');
       }
-    }, currentIndex === 0 ? 500 : 2000);
 
-    return () => clearTimeout(timer);
-  }, [isVisible, currentIndex]);
+      const data = await response.json();
+
+      const botMessage: Message = {
+        role: 'bot',
+        text: data.reply,
+        intent: data.intent_detected,
+      };
+
+      setMessages((prev) => [...prev, botMessage]);
+
+      const finalHistory: ConversationHistoryItem[] = [
+        ...updatedHistory,
+        { role: 'assistant', content: data.reply }
+      ];
+      setConversationHistory(finalHistory);
+
+    } catch (err) {
+      const errorMessage: Message = {
+        role: 'bot',
+        text: 'Sorry, could not connect to advisor. Please try again.',
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+      setError('Connection error. Please check if the backend server is running.');
+    } finally {
+      setIsTyping(false);
+    }
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      sendMessage();
+    }
+  };
 
   return (
     <section ref={ref} className="py-20 bg-gradient-to-b from-white to-background relative overflow-hidden">
       <div className="absolute inset-0 opacity-5 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMzAiIGN5PSIzMCIgcj0iMiIgZmlsbD0iIzFCNUUyMCIvPjwvc3ZnPg==')] bg-repeat"></div>
+
+      {error && (
+        <div className="fixed top-4 right-4 z-50 bg-red-500 text-white px-6 py-3 rounded-lg shadow-lg animate-slide-up">
+          {error}
+        </div>
+      )}
 
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         <div className={`text-center mb-16 transition-all duration-700 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
@@ -80,6 +150,14 @@ export const ChatbotDemo = () => {
 
             <div className="h-96 overflow-y-auto p-6 bg-gradient-to-b from-gray-50 to-white">
               <div className="space-y-4">
+                {messages.length === 0 && (
+                  <div className="flex items-center justify-center h-full">
+                    <p className="text-gray-400 font-inter text-center">
+                      Start a conversation with the AI Farm Advisor
+                    </p>
+                  </div>
+                )}
+
                 {messages.map((message, index) => (
                   <div
                     key={index}
@@ -102,10 +180,14 @@ export const ChatbotDemo = () => {
                           ? 'bg-gradient-to-br from-accent to-sky-custom text-white rounded-tr-none'
                           : 'bg-white text-gray-800 rounded-tl-none border border-gray-200'
                       }`}>
-                        <p className="font-inter leading-relaxed mb-1">{message.text}</p>
-                        <p className={`text-xs italic ${message.role === 'user' ? 'text-white/80' : 'text-gray-500'}`}>
-                          {message.translation}
-                        </p>
+                        <p className="font-inter leading-relaxed">{message.text}</p>
+                        {message.intent && (
+                          <div className="mt-2 inline-block">
+                            <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded-full font-poppins">
+                              {message.intent}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -125,6 +207,7 @@ export const ChatbotDemo = () => {
                     </div>
                   </div>
                 )}
+                <div ref={messagesEndRef} />
               </div>
             </div>
 
@@ -132,11 +215,17 @@ export const ChatbotDemo = () => {
               <div className="flex items-center gap-3">
                 <input
                   type="text"
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  onKeyPress={handleKeyPress}
                   placeholder="നിങ്ങളുടെ ചോദ്യം ടൈപ്പ് ചെയ്യുക... (Type your question...)"
                   className="flex-1 px-4 py-3 rounded-full border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary/50 font-inter"
-                  disabled
                 />
-                <button className="p-3 bg-gradient-to-r from-primary to-green-light text-white rounded-full hover:shadow-lg transition-all duration-300 transform hover:scale-110">
+                <button
+                  onClick={sendMessage}
+                  disabled={!inputValue.trim() || isTyping}
+                  className="p-3 bg-gradient-to-r from-primary to-green-light text-white rounded-full hover:shadow-lg transition-all duration-300 transform hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
+                >
                   <Send className="w-5 h-5" />
                 </button>
               </div>
@@ -145,7 +234,7 @@ export const ChatbotDemo = () => {
 
           <div className={`mt-8 text-center transition-all duration-700 delay-500 ${isVisible ? 'opacity-100' : 'opacity-0'}`}>
             <p className="text-gray-600 font-inter">
-              Demo showcasing natural language interaction in Malayalam with intelligent agricultural advisory
+              Live chat with AI-powered agricultural advisory system
             </p>
           </div>
         </div>
